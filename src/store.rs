@@ -13,23 +13,26 @@ pub fn resolve_store_path(flag_file: Option<&Path>) -> Result<PathBuf> {
     {
         return expand_tilde(Path::new(&p));
     }
-    let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
-    Ok(PathBuf::from(home)
+    Ok(home_dir()?
         .join(".local")
         .join("share")
         .join("catat")
         .join("catatan.md"))
 }
 
+fn home_dir() -> Result<PathBuf> {
+    std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .context("Tidak dapat menentukan direktori HOME.")
+}
+
 fn expand_tilde(path: &Path) -> Result<PathBuf> {
     let s = path.to_string_lossy();
     if s == "~" {
-        let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
-        return Ok(PathBuf::from(home));
+        return home_dir();
     }
     if let Some(rest) = s.strip_prefix("~/") {
-        let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
-        return Ok(PathBuf::from(home).join(rest));
+        return Ok(home_dir()?.join(rest));
     }
     Ok(path.to_path_buf())
 }
@@ -45,12 +48,19 @@ pub fn tanggal_hari_ini() -> String {
 }
 
 pub fn muat_entri(path: &Path) -> Result<Vec<Entri>> {
-    if !path.exists() {
+    let Some(isi) = baca_store(path)? else {
         return Ok(Vec::new());
+    };
+    parse_entri(&isi)
+}
+
+fn baca_store(path: &Path) -> Result<Option<String>> {
+    if !path.exists() {
+        return Ok(None);
     }
     let isi = fs::read_to_string(path)
         .with_context(|| format!("Tidak dapat membaca store: {}", path.display()))?;
-    parse_entri(&isi)
+    Ok(Some(isi))
 }
 
 pub fn tambah_entri(path: &Path, entri: &Entri) -> Result<()> {
@@ -60,18 +70,11 @@ pub fn tambah_entri(path: &Path, entri: &Entri) -> Result<()> {
         })?;
     }
 
-    let pemisah = if path.exists() {
-        let lama = fs::read_to_string(path)
-            .with_context(|| format!("Tidak dapat membaca store: {}", path.display()))?;
-        if lama.is_empty() || lama.ends_with("\n\n") {
-            ""
-        } else if lama.ends_with('\n') {
-            "\n"
-        } else {
-            "\n\n"
-        }
-    } else {
-        ""
+    let pemisah = match baca_store(path)? {
+        Some(lama) if lama.is_empty() || lama.ends_with("\n\n") => "",
+        Some(lama) if lama.ends_with('\n') => "\n",
+        Some(_) => "\n\n",
+        None => "",
     };
 
     let mut file = fs::OpenOptions::new()

@@ -12,6 +12,12 @@ Penggunaan: {usage}
 {all-args}{after-help}
 ";
 
+const TEMPLATE_SUBCOMMAND: &str = "{about-with-newline}
+Penggunaan: {usage}
+
+{all-args}{after-help}
+";
+
 #[derive(Parser)]
 #[command(
     name = "catat",
@@ -20,7 +26,9 @@ Penggunaan: {usage}
     help_template = TEMPLATE_BANTUAN,
     disable_help_subcommand = true,
     disable_help_flag = true,
-    disable_version_flag = true
+    disable_version_flag = true,
+    subcommand_help_heading = "Perintah",
+    next_help_heading = "Opsi"
 )]
 struct Cli {
     /// Gunakan file store tertentu
@@ -42,17 +50,23 @@ struct Cli {
 #[derive(Subcommand)]
 enum Commands {
     /// Simpan catatan baru
+    #[command(help_template = TEMPLATE_SUBCOMMAND, next_help_heading = "Opsi")]
     Add {
         /// Judul catatan
+        #[arg(help_heading = "Argumen", display_order = 1)]
         judul: String,
         /// Isi catatan; gunakan - atau kosongkan untuk membaca dari stdin
+        #[arg(help_heading = "Argumen", display_order = 2)]
         isi: Vec<String>,
     },
     /// Tampilkan daftar catatan
+    #[command(help_template = TEMPLATE_SUBCOMMAND, next_help_heading = "Opsi")]
     List,
     /// Cari catatan berdasarkan kata kunci
+    #[command(help_template = TEMPLATE_SUBCOMMAND, next_help_heading = "Opsi")]
     Search {
         /// Kata kunci pencarian
+        #[arg(help_heading = "Argumen")]
         kata: String,
     },
 }
@@ -65,7 +79,7 @@ fn main() {
 }
 
 fn jalankan() -> Result<()> {
-    let cli = Cli::parse();
+    let cli = parse_cli()?;
     if cli.versi {
         println!("catat {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -80,6 +94,94 @@ fn jalankan() -> Result<()> {
         Commands::List => cmd_list(&path),
         Commands::Search { kata } => cmd_search(&path, &kata),
     }
+}
+
+fn parse_cli() -> Result<Cli> {
+    use clap::error::ErrorKind;
+    match Cli::try_parse() {
+        Ok(cli) => Ok(cli),
+        Err(err) => match err.kind() {
+            ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
+                print!("{err}");
+                std::process::exit(0);
+            }
+            _ => {
+                eprint!("{}", terjemahkan_error_clap(&err));
+                std::process::exit(2);
+            }
+        },
+    }
+}
+
+fn terjemahkan_error_clap(err: &clap::Error) -> String {
+    let msg = err.to_string();
+    if msg.contains("unrecognized subcommand") {
+        let nama = ambil_nilai_antara(&msg, "'", "'").unwrap_or("<tidak diketahui>");
+        return format!(
+            "Kesalahan: subperintah tidak dikenal '{nama}'.\n\nPerintah yang tersedia:\n  add     Simpan catatan baru\n  list    Tampilkan daftar catatan\n  search  Cari catatan berdasarkan kata kunci\n\nGunakan --help untuk informasi lebih lanjut.\n"
+        );
+    }
+    if msg.contains("the following required arguments were not provided") {
+        let bagian_atas = msg.split("Usage:").next().unwrap_or(&msg);
+        let args = ambil_semua_nilai_antara(bagian_atas, "<", ">");
+        let mut unik = Vec::new();
+        for a in args {
+            if !unik.contains(&a) {
+                unik.push(a);
+            }
+        }
+        let daftar = if unik.is_empty() {
+            "<tidak diketahui>".to_string()
+        } else {
+            unik.iter()
+                .map(|a| format!("<{}>", a))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut out = format!("Kesalahan: argumen wajib belum diberikan: {daftar}.\n");
+        if let Some(usage) = ambil_baris_usage(&msg) {
+            out.push('\n');
+            out.push_str(&usage);
+            out.push('\n');
+        }
+        out.push_str("\nGunakan --help untuk informasi lebih lanjut.\n");
+        return out;
+    }
+    if msg.contains("unexpected argument") {
+        let nama = ambil_nilai_antara(&msg, "'", "'").unwrap_or("<tidak diketahui>");
+        return format!(
+            "Kesalahan: argumen tidak dikenali '{nama}'.\n\nGunakan --help untuk informasi lebih lanjut.\n"
+        );
+    }
+    format!("Kesalahan: {}\n", msg.trim().replace("error: ", ""))
+}
+
+fn ambil_nilai_antara<'a>(teks: &'a str, awal: &str, akhir: &str) -> Option<&'a str> {
+    let start = teks.find(awal)? + awal.len();
+    let rest = &teks[start..];
+    let end = rest.find(akhir)?;
+    Some(&rest[..end])
+}
+
+fn ambil_semua_nilai_antara(teks: &str, awal: &str, akhir: &str) -> Vec<String> {
+    let mut hasil = Vec::new();
+    let mut sisa = teks;
+    while let Some(start) = sisa.find(awal) {
+        let after = &sisa[start + awal.len()..];
+        if let Some(end) = after.find(akhir) {
+            hasil.push(after[..end].to_string());
+            sisa = &after[end + akhir.len()..];
+        } else {
+            break;
+        }
+    }
+    hasil
+}
+
+fn ambil_baris_usage(msg: &str) -> Option<String> {
+    msg.lines()
+        .find(|l| l.starts_with("Usage:"))
+        .map(|l| l.replace("Usage:", "Penggunaan:"))
 }
 
 fn cmd_add(path: &std::path::Path, judul: &str, isi: &[String]) -> Result<()> {
