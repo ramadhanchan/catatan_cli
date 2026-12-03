@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 
 pub fn resolve_store_path(flag_file: Option<&Path>) -> Result<PathBuf> {
     if let Some(p) = flag_file {
-        return Ok(p.to_path_buf());
+        return expand_tilde(p);
     }
     if let Some(p) = std::env::var_os("CATAT_FILE")
         && !p.is_empty()
     {
-        return Ok(PathBuf::from(p));
+        return expand_tilde(Path::new(&p));
     }
     let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
     Ok(PathBuf::from(home)
@@ -19,6 +19,19 @@ pub fn resolve_store_path(flag_file: Option<&Path>) -> Result<PathBuf> {
         .join("share")
         .join("catat")
         .join("catatan.md"))
+}
+
+fn expand_tilde(path: &Path) -> Result<PathBuf> {
+    let s = path.to_string_lossy();
+    if s == "~" {
+        let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
+        return Ok(PathBuf::from(home));
+    }
+    if let Some(rest) = s.strip_prefix("~/") {
+        let home = std::env::var_os("HOME").context("Tidak dapat menentukan direktori HOME.")?;
+        return Ok(PathBuf::from(home).join(rest));
+    }
+    Ok(path.to_path_buf())
 }
 
 pub fn tanggal_hari_ini() -> String {
